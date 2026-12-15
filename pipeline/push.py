@@ -88,6 +88,10 @@ def main():
                     help='file holding the Codeberg token (write:repository)')
     ap.add_argument('--no-cb', action='store_true',
                     help='skip publishing manifest.json to Codeberg')
+    ap.add_argument('--no-pull', dest='pull', action='store_false',
+                    help='do not sync the clone to origin/main before copying files')
+    ap.add_argument('--cleanup', nargs='*', default=[],
+                    help='directories to delete after a successful push (batch staging, sheets)')
     args = ap.parse_args()
 
     idx = json.load(open(args.index))
@@ -168,6 +172,12 @@ def main():
         print('dry run: no files copied, nothing committed')
         return
 
+    if args.pull:
+        subprocess.run(['git', 'fetch', '--depth', '1', 'origin', 'main'],
+                       cwd=args.repo, check=True)
+        subprocess.run(['git', 'reset', '--hard', 'FETCH_HEAD'], cwd=args.repo, check=True)
+        print('synced clone to origin/main')
+
     for cid, name, full, thumb in added:
         os.makedirs(f'{args.repo}/{cid}/thumbs', exist_ok=True)
         shutil.copy(full, f'{args.repo}/{cid}/{name}.jpg')
@@ -183,6 +193,9 @@ def main():
         print('pushed')
         if not args.no_cb:
             publish_manifest(args.cb_repo, args.cb_token_file, args.out, msg)
+        for d in args.cleanup:
+            shutil.rmtree(d, ignore_errors=True)
+            print('cleaned', d)
     else:
         print('not pushed (--push not given)')
 
