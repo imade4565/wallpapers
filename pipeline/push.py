@@ -27,7 +27,9 @@ import shutil
 import subprocess
 import sys
 import base64
+import time
 import urllib.request
+import urllib.error
 
 
 def fail(msg):
@@ -46,6 +48,58 @@ def cb_request(url, token, method='GET', payload=None):
             return r.status, json.loads(r.read().decode() or '{}')
     except urllib.error.HTTPError as e:
         return e.code, json.loads(e.read().decode() or '{}')
+
+
+def check_credentials(args):
+    """Rule: a missing credential is a report, never a workaround. Stop before writing."""
+    missing = []
+    if not os.path.exists(args.cb_token_file) or not open(args.cb_token_file).read().strip():
+        missing.append(f'Codeberg token file ({args.cb_token_file})')
+    cred = os.path.expanduser('~/.git-credentials')
+    helper = subprocess.run(['git', 'config', '--get', 'credential.helper'],
+                            cwd=args.repo, capture_output=True, text=True).stdout.strip()
+    if 'store --file=' in helper:
+        cred = helper.split('store --file=', 1)[1].strip()
+    if not os.path.exists(cred) or 'github.com' not in open(cred).read():
+        missing.append(f'GitHub credential ({cred})')
+    if missing:
+        fail('missing credential(s): ' + '; '.join(missing) +
+             ' - stop, report to Main, do not mint a replacement automatically')
+
+
+def remote_head(repo):
+    out = subprocess.run(['git', 'ls-remote', 'origin', 'main'], cwd=repo,
+                         capture_output=True, text=True, check=True).stdout
+    return out.split()[0] if out.strip() else ''
+
+
+def http_ok(url):
+    req = urllib.request.Request(url, method='GET')
+    req.add_header('Cache-Control', 'no-cache')
+    req.add_header('User-Agent', '8k-wallpapers-pipeline')
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return r.status == 200
+    except Exception:
+        return False
+
+
+def wait_for_site(added, timeout_s=1200, interval=30):
+    """Cloudflare Pages deploys after the push; the manifest must not advance first."""
+    sample = added[:3] + added[-3:]
+    urls = [(f'{cid}/{name}.jpg', f'https://wallpapers-cwn.pages.dev/{cid}/{name}.jpg')
+            for cid, name, _, _ in sample]
+    deadline = time.time() + timeout_s
+    while True:
+        missing = [u for _, u in urls if not http_ok(u)]
+        if not missing:
+            print(f'deployed site serves the new images ({len(urls)} sampled)')
+            return
+        if time.time() > deadline:
+            fail(f'deployed site not serving {len(missing)} of {len(urls)} sampled images after '
+                 f'{timeout_s}s: {missing[0]} - manifest NOT advanced')
+        print(f'waiting for deploy: {len(missing)}/{len(urls)} sampled images not live yet')
+        time.sleep(interval)
 
 
 def publish_manifest(repo, token_file, path, message):
@@ -172,6 +226,9 @@ def main():
         print('dry run: no files copied, nothing committed')
         return
 
+    if args.push:
+        check_credentials(args)
+
     if args.pull:
         subprocess.run(['git', 'fetch', '--depth', '1', 'origin', 'main'],
                        cwd=args.repo, check=True)
@@ -191,8 +248,29 @@ def main():
     if args.push:
         subprocess.run(['git', 'push', 'origin', 'HEAD:main'], cwd=args.repo, check=True)
         print('pushed')
+
+        local_head = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=args.repo,
+                                    capture_output=True, text=True, check=True).stdout.strip()
+        if remote_head(args.repo) != local_head:
+            fail('GitHub commit verification failed: origin/main does not match the local commit '
+                 '- manifest NOT advanced')
+        print('github commit verified:', local_head[:12])
+
+        wait_for_site(added)
+
         if not args.no_cb:
             publish_manifest(args.cb_repo, args.cb_token_file, args.out, msg)
+            status, live = cb_request(
+                f'https://codeberg.org/api/v1/repos/{args.cb_repo}/contents/manifest.json?ref=main',
+                open(args.cb_token_file).read().strip())
+            if status != 200:
+                fail(f'manifest read-back failed: {status}')
+            live_bytes = base64.b64decode(live.get('content', '').replace('\n', ''))
+            live_ver = json.loads(live_bytes.decode()).get('version')
+            want = json.load(open(args.out)).get('version')
+            if live_ver != want:
+                fail(f'manifest read-back mismatch: live v{live_ver}, expected v{want}')
+            print(f'manifest verified live at v{live_ver}')
         for d in args.cleanup:
             shutil.rmtree(d, ignore_errors=True)
             print('cleaned', d)
