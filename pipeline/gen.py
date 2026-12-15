@@ -170,6 +170,13 @@ SUBJECTS = {
 STYLE_TAIL = ', photorealistic cinematic'
 NO_TAIL = {'anime'}
 
+# Brand safety: vehicles must render as generic, unbranded silhouettes.
+NO_BRAND = {
+    'cars': ', generic unbranded car with plain bodywork, no badges, no emblem, no logo, no sponsor livery, no racing decals, no readable lettering, no recognisable model-specific design',
+    'motorcycle': ', generic unbranded motorcycle with plain bodywork and plain tank, no badges, no emblem, no logo, no tank graphics, no readable lettering, no recognisable model-specific design',
+    'bicycle': ', this is a pedal bicycle not a motorcycle and not a scooter, visible pedals chain and thin frame tubes, no engine, generic unbranded frame, no badges, no emblem, no logo, no readable lettering',
+}
+
 
 def main():
     ap = argparse.ArgumentParser()
@@ -214,7 +221,7 @@ def main():
             picks.extend(rnd.sample(bank, min(len(bank), n - len(picks))))
         for j, subj in enumerate(picks[:n]):
             w = next_w[cid] + j
-            prompt = PREFIX + subj + ('' if cid in NO_TAIL else STYLE_TAIL)
+            prompt = PREFIX + subj + NO_BRAND.get(cid, '') + ('' if cid in NO_TAIL else STYLE_TAIL)
             out.append((f'{cid}_{w}', cid, str(w), prompt))
     out.sort(key=lambda r: (r[1], int(r[2])))
 
