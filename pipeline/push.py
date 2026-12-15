@@ -26,11 +26,51 @@ import os
 import shutil
 import subprocess
 import sys
+import base64
+import urllib.request
 
 
 def fail(msg):
     print('ERROR:', msg)
     sys.exit(1)
+
+
+def cb_request(url, token, method='GET', payload=None):
+    data = json.dumps(payload).encode() if payload is not None else None
+    req = urllib.request.Request(url, data=data, method=method)
+    req.add_header('Authorization', 'token ' + token)
+    if data is not None:
+        req.add_header('Content-Type', 'application/json')
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return r.status, json.loads(r.read().decode() or '{}')
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read().decode() or '{}')
+
+
+def publish_manifest(repo, token_file, path, message):
+    """PUT the new manifest.json into the Codeberg repo (the live manifest URL)."""
+    if not os.path.exists(token_file):
+        fail(f'Codeberg token file missing: {token_file}')
+    token = open(token_file).read().strip()
+    if not token:
+        fail('Codeberg token file is empty')
+    api = f'https://codeberg.org/api/v1/repos/{repo}/contents/manifest.json'
+    status, cur = cb_request(api + '?ref=main', token)
+    if status not in (200, 404):
+        fail(f'Codeberg read failed: {status} {cur}')
+    sha = cur.get('sha') if status == 200 else None
+    body = open(path, 'rb').read()
+    payload = {'content': base64.b64encode(body).decode(),
+               'message': message + ' (manifest)',
+               'branch': 'main'}
+    if sha:
+        payload['sha'] = sha
+    status, res = cb_request(api, token, 'PUT', payload)
+    if status not in (200, 201):
+        fail(f'Codeberg manifest publish failed: {status} {res}')
+    commit = (res.get('commit') or {}).get('sha', '?')
+    print('manifest published to codeberg:', commit[:12])
 
 
 def main():
@@ -42,6 +82,12 @@ def main():
     ap.add_argument('--commit', action='store_true')
     ap.add_argument('--push', action='store_true')
     ap.add_argument('--message', default=None)
+    ap.add_argument('--cb-repo', default='8kwallpapershub/wallpapers',
+                    help='Codeberg repo that serves manifest.json')
+    ap.add_argument('--cb-token-file', default='/workspace/.cb_token_8k',
+                    help='file holding the Codeberg token (write:repository)')
+    ap.add_argument('--no-cb', action='store_true',
+                    help='skip publishing manifest.json to Codeberg')
     args = ap.parse_args()
 
     idx = json.load(open(args.index))
@@ -135,6 +181,8 @@ def main():
     if args.push:
         subprocess.run(['git', 'push', 'origin', 'HEAD:main'], cwd=args.repo, check=True)
         print('pushed')
+        if not args.no_cb:
+            publish_manifest(args.cb_repo, args.cb_token_file, args.out, msg)
     else:
         print('not pushed (--push not given)')
 
