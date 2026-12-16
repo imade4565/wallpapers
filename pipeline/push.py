@@ -127,6 +127,31 @@ def publish_manifest(repo, token_file, path, message):
     print('manifest published to codeberg:', commit[:12])
 
 
+def ensure_clone(repo, url, cred_file):
+    """Create the clone as a shallow, blobless, sparse checkout when it is missing.
+
+    blob:none keeps the history's image blobs on the server, so the clone does not
+    carry every wallpaper ever pushed.
+    """
+    if os.path.isdir(os.path.join(repo, '.git')):
+        return
+    print('clone missing, creating shallow blobless sparse clone at', repo)
+    parent = os.path.dirname(os.path.abspath(repo))
+    os.makedirs(parent, exist_ok=True)
+    subprocess.run(['git', 'clone', '--depth', '1', '--filter=blob:none', '--sparse',
+                    url, repo], check=True)
+    subprocess.run(['git', 'config', 'credential.helper', 'store --file=' + cred_file],
+                   cwd=repo, check=True)
+    print('clone created')
+
+
+def ensure_sparse(repo):
+    """Keep the working tree to root files plus pipeline/ so the clone never holds every image."""
+    subprocess.run(['git', 'sparse-checkout', 'set', '--cone', 'pipeline'],
+                   cwd=repo, check=True)
+    print('sparse checkout ensured (root files + pipeline/ only)')
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--index', required=True)
@@ -142,11 +167,18 @@ def main():
                     help='file holding the Codeberg token (write:repository)')
     ap.add_argument('--no-cb', action='store_true',
                     help='skip publishing manifest.json to Codeberg')
+    ap.add_argument('--github-url', default='https://github.com/imade4565/wallpapers.git',
+                    help='origin URL used when the clone has to be recreated')
+    ap.add_argument('--cred-file', default='/workspace/.git-credentials',
+                    help='git credential store file (GitHub)')
     ap.add_argument('--no-pull', dest='pull', action='store_false',
                     help='do not sync the clone to origin/main before copying files')
     ap.add_argument('--cleanup', nargs='*', default=[],
                     help='directories to delete after a successful push (batch staging, sheets)')
     args = ap.parse_args()
+
+    ensure_clone(args.repo, args.github_url, args.cred_file)
+    ensure_sparse(args.repo)
 
     idx = json.load(open(args.index))
     base = json.load(open(args.manifest))
@@ -242,7 +274,7 @@ def main():
     print('copied', len(added) * 2, 'files into', args.repo)
 
     msg = args.message or f'Batch: {len(added)} wallpapers across the twelve categories'
-    subprocess.run(['git', 'add', '-A'], cwd=args.repo, check=True)
+    subprocess.run(['git', 'add', '-A', '--sparse'], cwd=args.repo, check=True)
     subprocess.run(['git', 'commit', '-m', msg], cwd=args.repo, check=True)
     print('committed')
     if args.push:
