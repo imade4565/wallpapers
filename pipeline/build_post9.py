@@ -56,8 +56,8 @@ def cover(bg, out):
         d.text((xy[0] + 6, xy[1] + 6), t, font=f, fill=(0, 0, 0))
         d.text(xy, t, font=f, fill=fill)
 
-    w = d.textlength('8K', font=f1)
-    txt(((1080 - w) // 2, 260), '8K', f1)
+    w = d.textlength('4K', font=f1)
+    txt(((1080 - w) // 2, 260), '4K', f1)
     w = d.textlength('WALLPAPERS', font=f2)
     txt(((1080 - w) // 2, 640), 'WALLPAPERS', f2)
     hook = 'NEW WALLPAPER EVERY DAY'
@@ -83,8 +83,8 @@ def cta(out):
     bx, by, bs = 420, 230, 240
     d.rounded_rectangle([bx, by, bx + bs, by + bs], radius=48, fill=(18, 18, 22), outline=(120, 90, 255), width=4)
     fb = ImageFont.truetype(FONT, 104)
-    w = d.textlength('8K', font=fb)
-    d.text((bx + (bs - w) // 2, by + 45), '8K', font=fb, fill=(255, 255, 255))
+    w = d.textlength('4K', font=fb)
+    d.text((bx + (bs - w) // 2, by + 45), '4K', font=fb, fill=(255, 255, 255))
     fs = ImageFont.truetype(FONT, 20)
     w = d.textlength('WALLPAPERS HUB', font=fs)
     d.text((bx + (bs - w) // 2, by + 170), 'WALLPAPERS HUB', font=fs, fill=(180, 170, 255))
